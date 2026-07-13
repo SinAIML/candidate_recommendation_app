@@ -4,7 +4,11 @@ from typing import List, Dict
 from pathlib import Path
 import os
 import requests
-from openai import OpenAI
+from openai import AsyncOpenAI
+from fastapi.concurrency import run_in_threadpool
+from backend.logger import get_logger
+
+logger = get_logger(__name__)
 
 class SimilarityService:
     """
@@ -53,7 +57,7 @@ class SimilarityService:
         # Calculate cosine similarity between the two embeddings
         return float(np.dot(emb1, emb2) / (np.linalg.norm(emb1) * np.linalg.norm(emb2)))
 
-    def analyze_candidates(self, processed_files: List[Dict], job_description: str):
+    async def analyze_candidates(self, processed_files: List[Dict], job_description: str):
         """
         Analyze a list of candidate resumes against a job description.
         
@@ -72,35 +76,35 @@ class SimilarityService:
             Dict: Contains a 'candidates' key with a list of top 5 matches, each with name, 
                  similarity score, and AI-generated summary
         """
-        # Generate job description embedding
-        job_embedding = self.get_embedding(job_description)
-        print(f"Job description: {job_description[:100]}...") #DEBUG
+        # Generate job description embedding (CPU bound)
+        job_embedding = await run_in_threadpool(self.get_embedding, job_description)
+        logger.debug(f"Job description: {job_description[:100]}...")
+
         # Process each resume
         results = []
         for file in processed_files:
             resume_text = file["content"]
 
-            # DEBUG: Print actual resume content
-            print(f"File: {file['filename']}")
-            print(f"Content length: {len(resume_text)}")
-            print(f"Content preview: {resume_text[:200]}...")
-            print("---")
+            logger.debug(f"File: {file['filename']}")
+            logger.debug(f"Content length: {len(resume_text)}")
+            logger.debug(f"Content preview: {resume_text[:200]}...")
 
-            resume_embedding = self.get_embedding(resume_text)
+            resume_embedding = await run_in_threadpool(self.get_embedding, resume_text)
             
-            similarity_score = self.calculate_similarity(job_embedding, resume_embedding)
+            similarity_score = await run_in_threadpool(self.calculate_similarity, job_embedding, resume_embedding)
             
+            summary = await self._generate_summary(resume_text, job_description)
             results.append({
                 "name": file["filename"],
                 "similarity": float(similarity_score),
-                "summary": self._generate_summary(resume_text, job_description)
+                "summary": summary
             })
         
         # Sort by similarity score
         results.sort(key=lambda x: x["similarity"], reverse=True)
         return {"candidates": results[:5]}
     
-    def _generate_summary(self, resume_text: str, job_description: str) -> str:      
+    async def _generate_summary(self, resume_text: str, job_description: str) -> str:
         try:
             prompt = (
                 "You are an expert HR recruiter. Given the following job description and candidate resume, "
@@ -111,18 +115,18 @@ class SimilarityService:
                 f"Candidate Resume:\n{resume_text}...\n"
             )
             
-            client = OpenAI(
+            client = AsyncOpenAI(
             base_url=os.getenv("HUGGING_FACE_API_BASE"),  
             api_key=os.getenv("HF_API_KEY")    
             )
-            response = client.chat.completions.create(
+            response = await client.chat.completions.create(
                 model="Qwen/Qwen3-Coder-30B-A3B-Instruct",
                 messages=[{"role": "user", "content": prompt}],
                 
             )
             return response.choices[0].message.content 
         except Exception as e:
-            print(f"Summary generation failed: {e}")
+            logger.error(f"Summary generation failed: {e}", exc_info=True)
             return "Summary could not be generated due to an internal error."
 
         
