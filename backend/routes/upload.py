@@ -11,7 +11,9 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from typing import List
 from backend.services import file_service, similarity_service
 from backend.models import AnalysisResponse
+from backend.logger import get_logger
 
+logger = get_logger(__name__)
 router = APIRouter()
 
 @router.post("/", response_model=AnalysisResponse)
@@ -48,11 +50,14 @@ async def upload_and_analyze(
         if not processed_files:
             raise HTTPException(status_code=422, detail="Failed to process files")
             
-        results = similarity_service.analyze_candidates(
+        results = await similarity_service.analyze_candidates(
             processed_files=processed_files,
             job_description=job_description
         )
         return results
         
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error during upload and analysis: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail="An internal server error occurred while processing the request.")

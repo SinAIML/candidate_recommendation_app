@@ -14,6 +14,9 @@ from dotenv import load_dotenv
 import os
 from backend.routes import health_router, upload_router
 from backend.services import file_service, similarity_service
+from backend.logger import get_logger
+
+logger = get_logger(__name__)
 
 # Load environment variables from .env file
 load_dotenv()
@@ -47,6 +50,7 @@ DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
 if __name__ == "__main__":
     import uvicorn
+    logger.info(f"Starting API server on {HOST}:{PORT} (debug={DEBUG})")
     uvicorn.run(
         "main:app",
         host=HOST,
